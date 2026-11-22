@@ -29,8 +29,8 @@ class PolicyTests(unittest.TestCase):
         engine = CoachPerformance(p, START, END)
         totals = {c['id']: engine.totals(c['id']) for c in engine.coaches}
         self.assertEqual([c['id'] for c in visible_coaches(engine)], ['c1', 'c3'])
-        self.assertEqual(coach_label(visible_coaches(engine)[0]), 'smc001 停用有績效（已停用）')
-        self.assertEqual(coach_label(visible_coaches(engine)[1]), 'smc003 啟用無資料')
+        self.assertEqual(coach_label(visible_coaches(engine)[0]), '停用有績效（已停用）')
+        self.assertEqual(coach_label(visible_coaches(engine)[1]), '啟用無資料')
         self.assertEqual(p, original)
         self.assertEqual(totals, {c['id']: engine.totals(c['id']) for c in engine.coaches})
 
@@ -114,7 +114,7 @@ class UITests(unittest.TestCase):
         self.assertNotIn('reads', app.session_state)
         self.assertEqual(len(app.multiselect), 0)
         self.query(app)
-        self.assertEqual(app.multiselect[0].options, ['smc001 停用有績效（已停用）', 'smc003 啟用無資料'])
+        self.assertEqual(app.multiselect[0].options, ['停用有績效（已停用）', '啟用無資料'])
         for frame in app.dataframe:
             if '教練' in frame.value:
                 self.assertEqual(frame.value['教練'].tolist(), app.multiselect[0].options)
@@ -129,8 +129,8 @@ class UITests(unittest.TestCase):
         self.assertEqual(len(app.dataframe[0].value), 1)
         self.query(app, 11)
         self.assertEqual(app.multiselect[0].value, [])
-        self.assertEqual(app.multiselect[0].options, ['smc003 啟用無資料'])
-        self.assertEqual(app.dataframe[0].value['教練'].tolist(), ['smc003 啟用無資料'])
+        self.assertEqual(app.multiselect[0].options, ['啟用無資料'])
+        self.assertEqual(app.dataframe[0].value['教練'].tolist(), ['啟用無資料'])
 
     def test_all_nine_comparison_charts_exclude_inactive_empty(self):
         app = self.query(self.app('教練對比'))
@@ -138,19 +138,19 @@ class UITests(unittest.TestCase):
         self.assertEqual(len(charts), 9)
         for chart in charts:
             spec = json.loads(chart.proto.spec)
-            self.assertEqual(spec['encoding']['x']['sort'], ['smc001 停用有績效（已停用）', 'smc003 啟用無資料'])
+            self.assertEqual(spec['encoding']['x']['sort'], ['停用有績效（已停用）', '啟用無資料'])
 
     def test_individual_selector_and_four_charts_apply_policy(self):
         app = self.app('個別教練績效')
         app.date_input[0].set_value(START); app.date_input[1].set_value(END)
         next(b for b in app.button if b.label == '查詢').click().run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.selectbox[0].options, ['smc001 停用有績效（已停用）', 'smc003 啟用無資料'])
+        self.assertEqual(app.selectbox[0].options, ['停用有績效（已停用）', '啟用無資料'])
         self.assertEqual(len(app.get('vega_lite_chart')), 4)
         app.date_input[0].set_value(date(2026, 11, 1)); app.date_input[1].set_value(date(2026, 11, 30))
         next(b for b in app.button if b.label == '查詢').click().run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.selectbox[0].options, ['smc003 啟用無資料'])
+        self.assertEqual(app.selectbox[0].options, ['啟用無資料'])
         self.assertEqual(app.selectbox[0].value, 'c3')
 
     def test_old_snapshot_and_other_account_do_not_reuse_wrong_roster(self):

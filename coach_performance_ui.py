@@ -2,6 +2,7 @@
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
+import json
 from uuid import uuid4
 
 import altair as alt
@@ -27,7 +28,8 @@ INDIVIDUAL = [COMPARE[0], COMPARE[1], COMPARE[5], COMPARE[4]]
 
 
 def coach_label(row):
-    label = ' '.join(filter(None, [row.get('username'), row.get('display_name')]))
+    # 帳號仍供伺服器排序與識別，但所有前台標籤只呈現姓名。
+    label = str(row.get('display_name') or '').strip() or '未命名教練'
     return label + ('（已停用）' if row.get('active') is False else '')
 
 
@@ -90,11 +92,21 @@ def _table(engine, ids, specs):
 
 def performance_chart(rows, x, label, field, kind, period, trend=False):
     data = pd.DataFrame([{x: r[x], '數值': float(r[field]) if r[field] is not None else None} for r in rows])
+    x_field, x_order = x, list(data[x])
+    axis = alt.Axis(labelAngle=-30)
+    if x == '教練' and data[x].duplicated().any():
+        # 同名教練仍各有一根柱，不以姓名合併；座標與提示仍只顯示姓名。
+        data['_coach_slot'] = [str(i) for i in range(len(data))]
+        x_field, x_order = '_coach_slot', list(data['_coach_slot'])
+        expression = "''"
+        for slot, name in reversed(list(zip(x_order, data[x]))):
+            expression = f'datum.value === {json.dumps(slot)} ? {json.dumps(name)} : ({expression})'
+        axis = alt.Axis(labelAngle=-30, labelExpr=expression)
     unit = {'money': '未稅／元', 'hours': '小時', 'rate': '%'}[kind]
     fmt = '.1%' if kind == 'rate' else ',.0f' if kind == 'money' else ',.2f'
     chart = alt.Chart(data).mark_line(point=True) if trend else alt.Chart(data).mark_bar()
     return chart.encode(
-        x=alt.X(f'{x}:O', sort=list(data[x]), title=x, axis=alt.Axis(labelAngle=-30)),
+        x=alt.X(f'{x_field}:O', sort=x_order, title=x, axis=axis),
         y=alt.Y('數值:Q', title=f'{label}（{unit}）', axis=alt.Axis(format=fmt), scale=alt.Scale(zero=True)),
         tooltip=[alt.Tooltip(f'{x}:O'), alt.Tooltip('數值:Q', title=label, format=fmt)],
     ).properties(title=f'{label}｜{period}', height=260)
