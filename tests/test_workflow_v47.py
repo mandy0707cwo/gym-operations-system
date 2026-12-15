@@ -40,7 +40,8 @@ class QueryChanges(unittest.TestCase):
 
     def test_schedule_after_usage_and_not_in_finance(self):
         app=self.app('coach',role='coach',coach_query_view_usage='排班管理')
-        self.assertEqual(app.segmented_control[0].options[-2:],['銷課明細查詢','排班管理'])
+        self.assertEqual(app.segmented_control[0].options[1],'銷課明細查詢')
+        self.assertEqual(app.segmented_control[0].options[-1],'排班管理')
         self.assertIn('虛構排班入口',[x.value for x in app.caption])
         self.assertEqual(app.session_state['reads'],[])
         shared=self.app('coach',role='shared_coach')

@@ -646,7 +646,8 @@ def installment_payment_entry(me):
 
 def usage_query_tabs(me, enable_export=False, purchase_code_map=None):
     from finance_report_order import report_frame as finance_frame, sort_report_dates
-    views=["會員課程查詢","執行時數","即將到期／過期","剩餘三堂（含）","銷課明細查詢"]
+    from member_prepaid_report import purchase_id_matches
+    views=["會員課程查詢","銷課明細查詢","執行時數","即將到期／過期","剩餘三堂（含）"]
     if not enable_export and me.get("role") in ("coach","manager","admin"):
         views.append("排班管理")
     query_view=st.segmented_control("查詢項目",views,
@@ -700,19 +701,17 @@ def usage_query_tabs(me, enable_export=False, purchase_code_map=None):
     can_filter_coach=me["role"] in ("shared_coach","manager","admin")
     if query_view=="會員課程查詢":
         with st.form(f'member_course_filter_form_{"export" if enable_export else "usage"}',border=False):
+            filter_col1,filter_col2,filter_col3,filter_col4=st.columns(4)
             if can_filter_coach:
-                filter_col1,filter_col2,filter_col3=st.columns(3)
                 selected_coach=filter_col1.selectbox("成交教練",["全部教練"]+list(coaches),key="member_course_coach_filter")
-                member_keyword=filter_col2.text_input("會員名稱",placeholder="輸入完整或部分會員名稱",key="member_course_name_filter").strip()
-                course_end_filter=filter_col3.selectbox("課程狀況",["全部","進行中","已完成","逾期中止","退費中止"],key="member_course_end_filter")
             else:
-                filter_col1,filter_col2,filter_col3=st.columns(3)
                 filter_col1.caption(f'成交教練：{me["display_name"]}')
                 selected_coach=me["display_name"]
-                member_keyword=filter_col2.text_input("會員名稱",placeholder="輸入完整或部分會員名稱",key="member_course_name_filter").strip()
-                course_end_filter=filter_col3.selectbox("課程狀況",["全部","進行中","已完成","逾期中止","退費中止"],key="member_course_end_filter")
+            member_keyword=filter_col2.text_input("會員名稱",placeholder="輸入完整或部分會員名稱",key="member_course_name_filter").strip()
+            purchase_keyword=filter_col3.text_input("購買_ID",placeholder="輸入完整或部分編號",key="member_course_purchase_id").strip()
+            course_end_filter=filter_col4.selectbox("課程狀況",["全部","進行中","已完成","逾期中止","退費中止"],key="member_course_end_filter")
             query_submitted=st.form_submit_button("查詢",type="primary",width="stretch")
-        query_data=confirm_query(st,me,"member_course_filter_form_"+("export" if enable_export else "usage"),(selected_coach,member_keyword,course_end_filter),query_submitted)
+        query_data=confirm_query(st,me,"member_course_filter_form_"+("export" if enable_export else "usage"),(selected_coach,member_keyword,purchase_keyword,course_end_filter),query_submitted)
         if not query_data.ready: return
         balances,purchase_map,payment_map=load_course_data()
         if can_filter_coach:
@@ -722,6 +721,8 @@ def usage_query_tabs(me, enable_export=False, purchase_code_map=None):
         if member_keyword:
             normalized_keyword=member_keyword.casefold()
             filtered_balances=[x for x in filtered_balances if normalized_keyword in str(x.get("member_name") or "").casefold()]
+        if purchase_keyword:
+            filtered_balances=[x for x in filtered_balances if purchase_id_matches(x["purchase_id"],purchase_code_map,purchase_keyword)]
         if course_end_filter!="全部": filtered_balances=[x for x in filtered_balances if course_status_label(x)==course_end_filter]
         from course_query_views import course_overview_frame, show_course_overview
         member_course_df=course_overview_frame(filtered_balances,purchase_map,payment_map,purchase_code_map,course_status_label)
@@ -877,15 +878,16 @@ def usage_query_tabs(me, enable_export=False, purchase_code_map=None):
 
     if query_view=="銷課明細查詢":
         with st.form(f'usage_detail_filter_form_{"export" if enable_export else "usage"}',border=False):
-            detail_c1,detail_c2=st.columns(2)
+            detail_c1,detail_c2,detail_c3=st.columns(3)
             if can_filter_coach:
                 detail_coach=detail_c1.selectbox("成交教練",["全部教練"]+list(coaches),key="usage_detail_coach")
             else:
                 detail_c1.caption(f'成交教練：{me["display_name"]}')
                 detail_coach=me["display_name"]
             detail_member_keyword=detail_c2.text_input("會員名稱",placeholder="輸入完整或部分會員名稱",key="usage_detail_member").strip()
+            detail_purchase_keyword=detail_c3.text_input("購買_ID",placeholder="輸入完整或部分編號",key="usage_detail_purchase_id").strip()
             query_submitted=st.form_submit_button("查詢",type="primary",width="stretch")
-        query_data=confirm_query(st,me,"usage_detail_filter_form_"+("export" if enable_export else "usage"),(detail_coach,detail_member_keyword),query_submitted)
+        query_data=confirm_query(st,me,"usage_detail_filter_form_"+("export" if enable_export else "usage"),(detail_coach,detail_member_keyword,detail_purchase_keyword),query_submitted)
         if not query_data.ready: return
         balances,purchase_map,payment_map=load_course_data()
         detail_balances=balances
@@ -895,10 +897,16 @@ def usage_query_tabs(me, enable_export=False, purchase_code_map=None):
         if detail_member_keyword:
             detail_member_key=detail_member_keyword.casefold()
             detail_balances=[x for x in detail_balances if detail_member_key in str(x.get("member_name") or "").casefold()]
+        if detail_purchase_keyword:
+            detail_balances=[x for x in detail_balances if purchase_id_matches(x["purchase_id"],purchase_code_map,detail_purchase_keyword)]
         detail_balance_map={x["purchase_id"]:x for x in detail_balances}
         detail_purchase_ids=list(detail_balance_map)
-        detail_usages=(query_read(query_data,"usage_query_tabs:1074",lambda: paged_rows(lambda: client().table("session_usages").select("id,purchase_id,usage_date,actual_usage_date,is_makeup,session_seq,coach_id,deducted_amount,deducted_net_amount,note,created_at")
-            .in_("purchase_id",detail_purchase_ids).order("usage_date").order("created_at").order("id"))) if detail_purchase_ids else [])
+        detail_usages=[]
+        for offset in range(0,len(detail_purchase_ids),150):
+            chunk=detail_purchase_ids[offset:offset+150]
+            detail_usages.extend(query_read(query_data,f"usage_details:{offset}",lambda chunk=chunk: paged_rows(lambda: client().table("session_usages")
+                .select("id,purchase_id,usage_date,actual_usage_date,is_makeup,session_seq,coach_id,deducted_amount,deducted_net_amount,note,created_at")
+                .in_("purchase_id",chunk).order("usage_date").order("created_at").order("id"))))
         displayed_sequence=usage_sequence_by_date(detail_usages)
         detail_usages.sort(key=lambda x:(str(x.get("usage_date") or ""),str(x.get("created_at") or ""),str(x.get("id") or "")),reverse=True)
         usage_detail_rows=[]
@@ -2067,7 +2075,7 @@ def _full_system_backup_bytes(admin):
     backup_time=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     financial_frames=_financial_backup_frames(table_data)
     backup_frames={"備份說明":pd.DataFrame([
-        {"項目":"系統版本","內容":secret("APP_VERSION") or "v1.13.51"},
+        {"項目":"系統版本","內容":secret("APP_VERSION") or "v1.13.52"},
         {"項目":"備份時間","內容":backup_time},
         {"項目":"備份範圍","內容":"系統主要資料表完整資料及截至備份日的全部財務報表；保留UUID及關聯欄位"},
         {"項目":"不含內容","內容":"Supabase登入密碼、API金鑰、Streamlit Secrets及私有schema紀錄（操作收據及特殊假別稽核）；完整還原須另有PostgreSQL資料庫備份"},
@@ -3612,8 +3620,8 @@ def general_queries_page(me):
         st.warning("此頁僅限系統管理員使用。")
         return
 
-    usage_tab,purchase_tab,prepaid_tab,balance_tab,project_tab=st.tabs(
-        ["銷課查詢","成交總表","每日預收","預收餘額查詢","專案查詢"], key="general_query_main_tab", on_change="rerun")
+    usage_tab,purchase_tab,prepaid_tab,balance_tab,project_tab,member_ledger_tab=st.tabs(
+        ["銷課查詢","成交總表","每日預收","預收餘額查詢","專案查詢","會員預收銷課總表"], key="general_query_main_tab", on_change="rerun")
     if project_tab.open:
         with project_tab:
             from project_queries import render_project_queries, project_excel_number_formats
@@ -3832,22 +3840,29 @@ def general_queries_page(me):
                 "預收金額（含稅）":st.column_config.NumberColumn(format="$ %.0f"),"預收金額（未稅）":st.column_config.NumberColumn(format="$ %.0f")})
             download_frame("預收款項",frame,f"預收款項_{key}.xlsx")
 
-    def render_balance_results(cutoff,member_keyword,tax_mode,key):
+    def load_balance_data(cutoff,member_keyword=""):
         names=member_maps(); codes=purchase_codes(); keyword=member_keyword.casefold()
         purchases=query_read(query_data,"general_queries_page:3901",lambda: paged_rows(lambda: client().table("purchases")
             .select("id,member_id,course_name,total_sessions,total_amount,purchase_date,payment_plan,installment_count,created_at")
             .lte("purchase_date",str(cutoff)).order("purchase_date",desc=True).order("id",desc=True)))
         if keyword: purchases=[x for x in purchases if keyword in names.get(x.get("member_id"),"").casefold()]
         ids=[x["id"] for x in purchases]
-        payments=(query_read(query_data,"general_queries_page:3906",lambda: paged_rows(lambda: client().table("purchase_payments").select('id,purchase_id,installment_no,amount,paid_date,created_at,net_amount,calculation_rule_version')
-            .in_("purchase_id",ids).lte("paid_date",str(cutoff)).order("paid_date").order("id"))) if ids else [])
-        usages=(query_read(query_data,"general_queries_page:3908",lambda: paged_rows(lambda: client().table("session_usages").select("id,purchase_id,usage_date,deducted_amount,deducted_net_amount,created_at")
-            .in_("purchase_id",ids).lte("usage_date",str(cutoff)).order("usage_date").order("id"))) if ids else [])
-        try:
-            terminations=(query_read(query_data,"general_queries_page:3911",lambda: paged_rows(lambda: client().table("course_terminations")
-                .select('id,purchase_id,termination_date,termination_type,recognized_amount,fee_amount,refund_amount,created_at,remaining_amount,remaining_net_amount,recognized_net_amount,fee_net_amount,refund_net_amount,calculation_rule_version,reversed_at,correction_posted_on')
-                .in_("purchase_id",ids).lte("termination_date",str(cutoff)).order("termination_date").order("id"))) if ids else [])
-        except Exception as exc: raise ValueError("中止資料讀取失敗，停止計算，避免誤列餘額。") from exc
+        payments=[]; usages=[]; terminations=[]
+        for offset in range(0,len(ids),150):
+            chunk=ids[offset:offset+150]
+            payments.extend(query_read(query_data,f"balance_payments:{offset}",lambda chunk=chunk: paged_rows(lambda: client().table("purchase_payments").select('id,purchase_id,installment_no,amount,paid_date,created_at,net_amount,calculation_rule_version')
+                .in_("purchase_id",chunk).lte("paid_date",str(cutoff)).order("paid_date").order("id"))))
+            usages.extend(query_read(query_data,f"balance_usages:{offset}",lambda chunk=chunk: paged_rows(lambda: client().table("session_usages").select("id,purchase_id,usage_date,deducted_amount,deducted_net_amount,created_at")
+                .in_("purchase_id",chunk).lte("usage_date",str(cutoff)).order("usage_date").order("id"))))
+            try:
+                terminations.extend(query_read(query_data,f"balance_terminations:{offset}",lambda chunk=chunk: paged_rows(lambda: client().table("course_terminations")
+                    .select('id,purchase_id,termination_date,termination_type,recognized_amount,fee_amount,refund_amount,created_at,remaining_amount,remaining_net_amount,recognized_net_amount,fee_net_amount,refund_net_amount,calculation_rule_version,reversed_at,correction_posted_on')
+                    .in_("purchase_id",chunk).lte("termination_date",str(cutoff)).order("termination_date").order("id"))))
+            except Exception as exc: raise ValueError("中止資料讀取失敗，停止計算，避免誤列餘額。") from exc
+        return purchases,payments,usages,terminations,names,codes
+
+    def render_balance_results(cutoff,member_keyword,tax_mode,key):
+        purchases,payments,usages,terminations,names,codes=load_balance_data(cutoff,member_keyword)
         terminations=effective_terminations(terminations,cutoff)
         payment_by={}; usage_by={}; termination_by={}
         for x in _allocate_payment_net_amounts(purchases,payments): payment_by.setdefault(x["purchase_id"],[]).append(x)
@@ -3886,6 +3901,36 @@ def general_queries_page(me):
             money_columns=columns[5:11]
             st.dataframe(frame,hide_index=True,width="stretch",column_config={name:st.column_config.NumberColumn(format="$ %.0f") for name in money_columns})
             download_frame(f"預收餘額（{suffix}）",frame,f"預收餘額_{suffix}_{key}.xlsx")
+
+    if member_ledger_tab.open:
+        with member_ledger_tab:
+            from member_prepaid_report import COLUMNS, period_rows
+            today=date.today()
+            with st.form("member_prepaid_period_form",border=False):
+                c1,c2,c3=st.columns(3)
+                start=c1.date_input("開始日期",today.replace(day=1),key="member_prepaid_start")
+                end=c2.date_input("結束日期",today,key="member_prepaid_end")
+                tax=c3.selectbox("金額稅別",["未稅","含稅"],key="member_prepaid_tax")
+                submitted=st.form_submit_button("查詢",type="primary",width="stretch")
+            query_data=confirm_query(st,me,"member_prepaid_period",(str(start),str(end),tax),submitted)
+            if not query_data.ready:
+                return
+            if start>end:
+                st.error("開始日期不可晚於結束日期。")
+                return
+            report=period_rows(*load_balance_data(end),start,end,tax)
+            st.caption(f"統計期間：{start} 至 {end}（含首末日）｜金額：{tax}")
+            st.caption("期初為開始日前一日餘額；期末含本期收款、銷課、逾期入帳、退費及撤銷等變動，不一定等於期初減銷課。")
+            frame=finance_frame(report,columns=list(COLUMNS))
+            if frame.empty:
+                st.info("此期間沒有預收餘額或相關變動。")
+                return
+            money_columns=list(COLUMNS[2:])
+            for name in money_columns:
+                frame[name]=frame[name].astype(float)
+            st.dataframe(frame,hide_index=True,width="stretch",column_config={
+                name:st.column_config.NumberColumn(format="dollar") for name in money_columns})
+        return
 
     if usage_tab.open:
         with usage_tab:
